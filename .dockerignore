@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+#
+# What `ci/Dockerfile`'s `COPY . /bu` leaves out: version control, caches, and
+# what a run leaves in the tree. Every source file is copied.
+.git
+.gitea
+__pycache__
+*.pyc
+.pytest_cache
+build_tests.junit.xml
+.build
+# The wheels `ci/substrate.py` downloads, which the image installs before the
+# tree is copied.
+ci/.substrate
+# The reference book's render, which the image makes itself.
+docs/reference/_build
+docs/reference/_generated

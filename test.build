@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# test.build — the build-unit test suite as one stamp step. From the repository
+# root:
+#
+#   python3 -m build_unit test.build
+
+rule tests:
+    """Run the suite (scripts/run_tests.py, in the interpreter that has pyds);
+    its junit document is the step's Report, so a red run names the failing
+    tests."""
+    Graph
+->
+    emit Step     logical id: "build_tests.stamp" tool: "python3" argv: "python3 scripts/run_tests.py"
+    emit Output   logical name: "build_tests.stamp" step: "build_tests.stamp" pathname: "build_tests.stamp"
+    emit Stamp    logical step: "build_tests.stamp"
+    emit Output   logical name: "build_tests.junit.xml" step: "build_tests.stamp" pathname: "build_tests.junit.xml"
+    emit Report   logical step: "build_tests.stamp" format: "junit" output: "build_tests.junit.xml"
+    emit Consumes logical step: "build_tests.stamp" product: "scripts/run_tests.py"
+    emit Consumes logical step: "build_tests.stamp" product: "pyproject.toml"
+    emit Glob     logical pattern: "build_unit/**/*.py"
+    emit Glob     logical pattern: "build_unit/rules/*"
+    emit Glob     logical pattern: "build_unit/dialect/*"
+    emit Glob     logical pattern: "scripts/*.py"
+    emit Glob     logical pattern: "tests/**/*.py"
+    emit Glob     logical pattern: "tests/globdemo/*"
+
+rule test_inputs:
+    "The suite reads the harness, its rules and dialect, the scripts and the tests."
+    GlobMatch m
+->
+    emit Consumes logical step: "build_tests.stamp" product: m.name

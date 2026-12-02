@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+[build-system]
+# 1.27: the first hatchling to take PEP 639's SPDX `license` and `license-files`.
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "build-unit"
+version = "1.1.1"
+description = "Deterministic, repeatable and auditable builds, run concurrently across hosts and platforms."
+readme = "README.md"
+license = "BSD-4-Clause OR AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+# 3.12: the ds-lang wheels build-unit runs on are cp312-abi3. The Unicode
+# version DS determinism keys on ([LDET.2.3.8]) is dsc's own, not the
+# interpreter's, so this floor is the substrate's and moves with it.
+requires-python = ">=3.12"
+# The substrate. build-unit is a DS program: `loader.py` compiles a buildfile
+# with `dsc` and `session.py` runs the result in a pyds engine. One wheel
+# carries both: pyds bundles the `dsc` it was released with (`pyds/bin/dsc`).
+# It is DS's published wheel, so no DS source tree is needed to build or test
+# build-unit. The distribution is `ds-lang`; the package it installs, and
+# build-unit imports, is `pyds`.
+dependencies = [
+    "ds-lang",
+    # The expander and the loader build the DS they compile as `ds_ast`
+    # nodes; ds-lang-ast is DS's published package for them.
+    "ds-lang-ast",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+# The command is `build`. PyPA's `build` package installs a command of the
+# same name, so the two do not share an environment: whichever is installed
+# last owns `bin/build`. `python3 -m build_unit` runs the same `main` either way.
+[project.scripts]
+build = "build_unit.cli:main"
+
+# No partner is registered here. A partner is a package of its own that names
+# itself in the `build_unit.partners` entry-point group (build_unit/partner.py).
+# With none installed, `build` has no partner flags.
+
+# The ruleset and the dialect ship in the wheel because they are inside the
+# package: hatchling takes every file under `packages`, not only the `.py`
+# ones. `rules/scheduler.ds` is the scheduler and `dialect/build_unit.yaml` the
+# dialect it compiles under, so an installed build_unit missing either expands
+# no graph. A `force-include` naming them again is refused by hatchling as a
+# duplicate.
+[tool.hatch.build.targets.wheel]
+packages = ["build_unit"]

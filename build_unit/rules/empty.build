@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# empty.build — the graph of a partner's run with no buildfile: no steps of its
+# own, only those the partner engine asks for (rules/partner.ds).

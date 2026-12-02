@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# docs.build — The build-unit Reference, rendered by build-unit.
+#
+#   python3 -m build_unit docs.build docs/reference/_build/html/index.html
+#
+# Needs jupyter-book (docs/reference/requirements.txt). The render fetches DS's
+# published inventories for its cross-book links.
+
+rule docs_render:
+    """Render docs/reference with jupyter-book; any warning, such as a link that
+    does not resolve, fails the render."""
+    Graph
+->
+    emit Step     logical id: "docs/reference/_build/html/index.html" tool: "jupyter-book" argv: "jupyter-book build --all -W --keep-going docs/reference"
+    emit Output   logical name: "docs/reference/_build/html/index.html" step: "docs/reference/_build/html/index.html" pathname: "docs/reference/_build/html/index.html"
+    emit Glob     logical pattern: "docs/reference/**/*.md"
+    emit Glob     logical pattern: "docs/reference/*.yml"
+
+rule docs_pages:
+    "The render reads every page and config file of the book."
+    GlobMatch m
+->
+    emit Consumes logical step: "docs/reference/_build/html/index.html" product: m.name
+
+rule docs_catalogues:
+    """Generate the catalogue tables the pages include (scripts/catalogues.py)
+    from the sources they are read out of; the render reads each."""
+    Graph
+->
+    emit Step     logical id: "docs-catalogues" tool: "python3" argv: "python3 scripts/catalogues.py"
+    emit Output   logical name: "docs/reference/_generated/flags.md" step: "docs-catalogues" pathname: "docs/reference/_generated/flags.md"
+    emit Output   logical name: "docs/reference/_generated/sugar-codes.md" step: "docs-catalogues" pathname: "docs/reference/_generated/sugar-codes.md"
+    emit Output   logical name: "docs/reference/_generated/schemas.md" step: "docs-catalogues" pathname: "docs/reference/_generated/schemas.md"
+    emit Output   logical name: "docs/reference/_generated/rules.md" step: "docs-catalogues" pathname: "docs/reference/_generated/rules.md"
+    emit Output   logical name: "docs/reference/_generated/services.md" step: "docs-catalogues" pathname: "docs/reference/_generated/services.md"
+    emit Output   logical name: "docs/reference/_generated/dialect.md" step: "docs-catalogues" pathname: "docs/reference/_generated/dialect.md"
+    emit Consumes logical step: "docs-catalogues" product: "scripts/catalogues.py"
+    emit Consumes logical step: "docs-catalogues" product: "build_unit/cli.py"
+    emit Consumes logical step: "docs-catalogues" product: "build_unit/expand.py"
+    emit Consumes logical step: "docs-catalogues" product: "build_unit/rules/scheduler.ds"
+    emit Consumes logical step: "docs-catalogues" product: "build_unit/rules/partner.ds"
+    emit Consumes logical step: "docs-catalogues" product: "build_unit/dialect/build_unit.yaml"
+    emit Consumes logical step: "docs/reference/_build/html/index.html" product: "docs/reference/_generated/flags.md"
+    emit Consumes logical step: "docs/reference/_build/html/index.html" product: "docs/reference/_generated/sugar-codes.md"
+    emit Consumes logical step: "docs/reference/_build/html/index.html" product: "docs/reference/_generated/schemas.md"
+    emit Consumes logical step: "docs/reference/_build/html/index.html" product: "docs/reference/_generated/rules.md"
+    emit Consumes logical step: "docs/reference/_build/html/index.html" product: "docs/reference/_generated/services.md"
+    emit Consumes logical step: "docs/reference/_build/html/index.html" product: "docs/reference/_generated/dialect.md"

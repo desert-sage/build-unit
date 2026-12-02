@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# build_unit — the dialect build-unit compiles buildfiles under.
+#
+# A dialect is a capability allowlist (it can't carry schemas or rules — those
+# live in the scheduler, scheduler.ds, which the generated .ds imports). It gates
+# the forms the scheduler needs: the `call` action and its `nocooldown` modifier,
+# with which it reaches cache.key / exec.run. The compiler takes this file with `-d`, and
+# loader.py writes the `use build_unit` line every buildfile would otherwise
+# need, so a buildfile is still pure build description. A program names its
+# dialect on its `use` line.
+#
+# EVERY CAPABILITY IS SET, AND NOTHING IS DERIVED ([NDLC.2.1], [NDLC.2.2]): a
+# capability added to the language later makes this file fail to load until it
+# says what it wants, rather than gaining or losing a construct by omission.
+# build-unit's scheduler reaches cache.key / exec.run through `call`; it writes no
+# cache and declares no series. `nocooldown` depends on `call` ([LFCA.7.1]),
+# which is on — registration checks that. `publish` is how the build tells a
+# partner engine what became of the steps it asked for (rules/partner.ds): the
+# harness carries published facts between the engines, and nothing else does.
+# realtime and constspace are deferred in this edition and must be false.
+name: build_unit
+settings:
+  realtime: false
+  constspace: false
+  linear_scan: true
+  logical: true
+  dynamic_ttl: true
+  regex: true
+  float: true
+  call: true
+  publish: true
+  cache: false
+  cache_delete: false
+  nocooldown: true
+  series: false
+  sampled_slots: false
+  persist_on_series: false
+  storage_hydrate_facts: false
+  storage_hydrate_samples: false

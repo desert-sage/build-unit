@@ -1,0 +1,7 @@
+# The build-unit Reference renders with jupyter-book 1.x, as DS's books do.
+# Installed into the CI image (ci/Dockerfile); the render is docs.build.
+jupyter-book>=1.0,<2
+# ```ds fences: DS's own Pygments lexer, as the DS release whose books this one
+# links to (ds-lang.org/docs/1.0.0) publishes it. Installing it registers the
+# `ds` lexer with Pygments, so the book's config names no extension for it.
+ds-lang-lexer==1.0.0

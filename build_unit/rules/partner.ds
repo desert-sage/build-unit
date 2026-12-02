@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# partner.ds — the facts a build's engine and a partner engine exchange.
+#
+# Schemas only, imported by both engines: importing a module brings its rules.
+# Each engine `publish`es what the other needs, and the harness carries it
+# across between pumps, withdrawing it when its source withdraws it.
+
+# ── from the partner ─────────────────────────────────────────────────────────
+
+schema ExternalStep scope logical:
+    """Run `tool` as `argv`, placed by `require`, as an external step: never
+    answered from cache, its stdout captured into one output at `pathname`,
+    named `id`. Keyed by id."""
+    id:       String key
+    tool:     String mutable
+    argv:     String mutable
+    require:  String mutable
+    pathname: String mutable
+
+schema ExternalOrder scope logical:
+    """Step `downstream` runs after every output step `upstream` declares, and
+    does not read them. Keyed by upstream and downstream."""
+    upstream:   String key
+    downstream: String key
+
+schema ExternalBefore scope logical:
+    """Step `step` runs just before step `action`: held until everything
+    `action` consumes but `step`'s own output is there. Keyed by step and
+    action."""
+    step:   String key
+    action: String key
+
+schema ExternalLast scope logical:
+    """Step `step` runs last before step `action`: held until everything
+    `action` consumes or follows is there, its ExternalBefore steps included.
+    Keyed by step and action."""
+    step:   String key
+    action: String key
+
+schema ExternalHold scope logical:
+    """Step `step` does not run while this stands; `why` names what it waits
+    for. Keyed by step and why."""
+    step: String key
+    why:  String key
+
+schema ExternalFail scope logical:
+    "The build fails, for the reason `why`. Keyed by why."
+    why: String key
+
+# ── from the build ───────────────────────────────────────────────────────────
+
+schema ExternalOutput scope logical:
+    "External step `step` produced its output at `pathname`. Keyed by step."
+    step:     String key
+    pathname: String mutable
+
+schema ExternalFailed scope logical:
+    "External step `step` failed, exiting `exit`. Keyed by step."
+    step: String key
+    exit: Int mutable
+
+schema ExternalNeeded scope logical:
+    "External step `step` is in the build's demand closure. Keyed by step."
+    step: String key
+
+schema ExternalKnown scope logical:
+    "Held step `step` is a step of this build. Keyed by step."
+    step: String key
+
+schema BuildStep scope logical:
+    """Step `step` is the build's own, running `tool`, its `effect` "" or
+    "external". Keyed by step."""
+    step:   String key
+    tool:   String mutable
+    effect: String mutable
+
+schema ExternalRan scope logical:
+    """Step `step`'s subprocess ran from `began` to `ended`, wall-clock
+    nanoseconds; not sent for a step answered from cache. Keyed by step."""
+    step:   String key
+    began:  Int mutable
+    ended:  Int mutable

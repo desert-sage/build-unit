@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# Table of contents — The build-unit Reference
+# https://jupyterbook.org/customize/toc.html
+format: jb-book
+root: index
+
+parts:
+  - caption: Running builds
+    chapters:
+      - file: running/installing
+      - file: running/invoking
+      - file: running/flags
+      - file: running/inspecting
+      - file: running/verdict
+      - file: running/variants
+      - file: running/concurrency
+      - file: running/carry
+      - file: running/remote
+      - file: running/environment
+      - file: running/state
+      - file: running/diagnostics
+
+  - caption: Writing buildfiles
+    chapters:
+      - file: buildfiles/model
+      - file: buildfiles/sugar
+      - file: buildfiles/sugar-diagnostics
+      - file: buildfiles/builtins
+
+  - caption: Reference tables
+    chapters:
+      - file: tables/schemas
+      - file: tables/rules
+      - file: tables/services
+      - file: tables/dialect
+
+  - caption: Partners
+    chapters:
+      - file: partners/contract

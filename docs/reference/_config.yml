@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# jupyter-book configuration for The build-unit Reference (docs.build).
+title: The build-unit Reference
+author: Dan Finster
+copyright: "2026 Dan Finster and the Desert Sage Contributors"
+
+execute:
+  execute_notebooks: "off"
+
+# Only the pages _toc.yml names are rendered.
+only_build_toc_files: true
+
+html:
+  # Where the book is served: GitHub Pages for desert-sage/build-unit.
+  baseurl: https://desert-sage.github.io/build-unit/
+  use_issues_button: false
+  use_repository_button: false
+
+sphinx:
+  extra_extensions:
+    - sphinx.ext.intersphinx
+  config:
+    # Slug anchors for h1-h3, so a link to page.md#heading resolves.
+    myst_heading_anchors: 3
+    # ```ds fences are highlighted by ds-lang-lexer (requirements.txt), which
+    # registers itself with Pygments when installed. A fence with no lexer
+    # renders as plain text.
+    highlight_language: none
+    suppress_warnings:
+      - myst.highlight
+    # DS's published books, for `inv:` links. ds-lang.org redirects `latest` to
+    # the release it names, and the rendered links carry that release.
+    intersphinx_mapping:
+      author: ["https://ds-lang.org/docs/latest/author/", null]
+      integrator: ["https://ds-lang.org/docs/latest/integrator/", null]
+      bindings: ["https://ds-lang.org/docs/latest/bindings/", null]
+      internals: ["https://ds-lang.org/docs/latest/internals/", null]
+      specs: ["https://ds-lang.org/docs/latest/specs/", null]

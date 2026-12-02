@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# glob.build — the fixture of test_v2_cli.py's glob tests: every *.c compiled,
+# and the objects archived into libg.a.
+#
+#   build glob.build
+
+rule sources:
+    "The sources are every *.c in the build root."
+    Graph
+->
+    emit Glob logical pattern: "*.c"
+
+rule compile:
+    "Each source compiles to its object."
+    GlobMatch m where m.pattern == "*.c"
+->
+    emit Step     logical id: "{m.stem}.o" tool: "cc" argv: "cc -O2 -c -o {m.stem}.o {m.name}"
+    emit Output   logical name: "{m.stem}.o" step: "{m.stem}.o" pathname: "{m.stem}.o"
+    emit Consumes logical step: "{m.stem}.o" product: "{m.name}"
+
+rule archive:
+    """Archive the objects into libg.a; `{{objs}}` is the step's sorted
+    Consumes."""
+    Graph
+->
+    emit Step   logical id: "libg.a" tool: "ar" argv: "ar rcs libg.a {{objs}}"
+    emit Output logical name: "libg.a" step: "libg.a" pathname: "libg.a"
+
+rule archive_inputs:
+    "The archive consumes each source's object."
+    GlobMatch m where m.pattern == "*.c"
+->
+    emit Consumes logical step: "libg.a" product: "{m.stem}.o"

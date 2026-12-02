@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# build-unit artifacts (built in-container)
+*.dsc
+*.o
+*.buildstate
+dist/
+# Where ci/substrate.py puts the wheels it downloads and verifies.
+ci/.substrate/
+# The reference book's render, and the catalogue tables it includes (docs.build).
+docs/reference/_build/
+docs/reference/_generated/

@@ -1,0 +1,677 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# scheduler.ds — build-unit's build scheduler.
+#
+# Every build decision is a rule here; every action (run a tool, hash a file) is
+# a handler in the harness (effects.py). A Product is wired by name, verified and
+# cached by digest, and executed by pathname. A step's key is the digest of what
+# `KeyPart` lists; the same key means the same outputs, reused without running.
+#
+# Lifecycle: graph (Step, Output, Consumes) -> block_* -> ready -> compute_key ->
+# reuse | run -> produce, succeeded | fail -> complete. Rule order is precedence
+# ([LDET.5.4], [RLOW.14.3]): moving a rule changes when it fires.
+
+from partner import ExternalStep, ExternalOrder, ExternalBefore, ExternalLast, ExternalHold, ExternalFail
+from partner import ExternalOutput, ExternalFailed, ExternalNeeded, ExternalKnown
+from partner import BuildStep, ExternalRan
+
+# ── the graph ────────────────────────────────────────────────────────────────
+
+schema Product scope logical:
+    "An artifact. Keyed by name."
+    name:     String key "the handle rules wire by"
+    pathname: String mutable "where its bytes are"
+    digest:   String mutable "the sha256 of its bytes"
+
+schema Step scope logical:
+    """A recipe. In `argv`, `{inputs}`, `{outputs}`, `{outputs:dir}` and
+    `{tool}` expand relative to the step's Workdir, and `{objs}` (written
+    `{{objs}}`) to the step's sorted Consumes; the key hashes the unexpanded
+    argv. A step with no Consumes, like an external one, is never answered
+    from cache. Keyed by id."""
+    id:      String key "the step's id"
+    tool:    String mutable "the Product it runs"
+    argv:    String mutable "the command, split and run with no shell"
+    require: String? mutable "space-separated capability tokens; absent or empty runs locally"
+    effect:  String? mutable "external for a step that acts on the world and is never answered from cache"
+
+schema Stamp scope logical:
+    """The step's Outputs are receipts the harness writes on success, each
+    holding the step's key, except an Output a Report names, which the runner
+    writes. Keyed by step."""
+    step: String key "the step"
+
+schema Output scope logical:
+    "One file a step produces. Keyed by name."
+    name:     String key "the Product it becomes"
+    step:     String mutable "the step that writes it"
+    pathname: String mutable "where it is written, relative to the build root"
+
+schema Env scope logical:
+    "One environment variable of a step's recipe, set literally. In the step key. Keyed by step and name."
+    step:  String key "the step"
+    name:  String key "the variable"
+    val:   String mutable "its value"
+
+schema Capture scope logical:
+    "A stream of a step written to one of its declared Outputs. In the step key. Keyed by step and stream."
+    step:   String key "the step"
+    stream: String key "stdout or stderr"
+    output: String mutable "the Output the stream is written to"
+
+schema Consumes scope logical:
+    "An input of a step. Keyed by step and product."
+    step:    String key "the step"
+    product: String key "the Product it reads"
+
+schema Follows scope logical:
+    """An order edge: the step runs after the Product exists, and does not read
+    it: it is not staged for the step, nor in its key. Keyed by step and
+    product."""
+    step:    String key "the step"
+    product: String key "the Product it waits for"
+
+schema Glob scope logical:
+    "A fileset request: one GlobMatch per file in the source tree the pattern matches. Keyed by pattern."
+    pattern: String key "the glob pattern"
+
+schema GlobMatch scope logical:
+    "One file a Glob matched. Harness-asserted. Keyed by pattern and name."
+    pattern: String key "the Glob's pattern"
+    name:    String key "the file's path"
+    stem:    String mutable "its name without directory or extension"
+    dir:     String mutable "its directory"
+    ext:     String mutable "its extension"
+
+schema GlobExpanded scope logical:
+    "Harness-asserted when glob.expand has serviced the pattern. Keyed by pattern."
+    pattern: String key "the Glob's pattern"
+
+# ── a step's lifecycle ───────────────────────────────────────────────────────
+
+schema NeededStep scope logical:
+    "The step is in the demand closure of a requested root. Harness-asserted (closure.py). Keyed by step."
+    step:      String key "the step"
+    needed_by: String mutable "the step that pulled it in; empty for a step producing a root"
+    depth:     Int mutable "its distance from the request"
+
+schema Blocked scope logical:
+    """The step waits on something that is not yet there. Derived, once per
+    missing thing; retracts when all are there. Keyed by step."""
+    step: String key "the step"
+
+schema Ready scope logical:
+    "The step is needed, not Blocked, not Done and not Failed. Keyed by step."
+    step: String key "the step"
+
+schema StepKey scope logical:
+    "The step's key, computed by cache.key once the step is Ready. Keyed by step."
+    step:     String key "the step"
+    step_key: String mutable "its key"
+
+schema KeyPart scope logical:
+    "One section of a step's key. Keyed by step and kind."
+    step:   String key "the step"
+    kind:   String key "the section: argv, tool, in, tc, env, cap, var, img, place, wd, out or sig"
+    digest: String mutable "the sha256 of the bytes the section folded in"
+
+schema Dispatched scope logical:
+    "Harness-asserted when it accepts the step's exec.run call. Keyed by step."
+    step: String key "the step"
+
+schema Materialized scope logical:
+    "The argv the harness ran. Harness-asserted. Keyed by step."
+    step: String key "the step"
+    argv: String mutable "the argv with its tokens expanded"
+
+schema StepResult scope logical:
+    "The result of the step's exec.run. Harness-asserted. Keyed by step."
+    step: String key "the step"
+    exit: Int mutable "its exit status"
+
+schema Timing scope logical:
+    "How long the step's subprocess took. Harness-asserted. Keyed by step."
+    step: String key "the step"
+    ms:   Int mutable "milliseconds"
+
+schema Prepared scope logical:
+    "A container target prepared by build.ini's [docker] prepare. Harness-asserted. Keyed by target."
+    target:  String key "the target"
+    command: String mutable "the command run"
+    exit:    Int mutable "its exit status"
+    ms:      Int mutable "how long it took, in milliseconds"
+
+schema Ran scope logical:
+    "When the step's subprocess ran. Harness-asserted. Keyed by step."
+    step:  String key "the step"
+    began: Int mutable "its start, wall-clock nanoseconds"
+    ended: Int mutable "its end, wall-clock nanoseconds"
+
+schema Done scope logical:
+    "The step succeeded or was reused. Keyed by step."
+    step: String key "the step"
+
+schema Failed scope logical:
+    "The step exited non-zero. Keyed by step."
+    step: String key "the step"
+    exit: Int mutable "its exit status"
+
+schema StepOutput scope logical:
+    "One output of a step that exited 0. Harness-asserted. Keyed by name."
+    name:     String key "the Output's name"
+    step:     String mutable "the step"
+    pathname: String mutable "where it was written"
+    digest:   String mutable "the sha256 of its bytes"
+
+schema Cached scope logical:
+    "A known result, its file verified on disk. Keyed by name."
+    name:     String key "the Output's name"
+    step_key: String mutable "the key of the step that produced it"
+    pathname: String mutable "where it is"
+    digest:   String mutable "the sha256 of its bytes"
+
+schema Unsatisfiable scope logical:
+    "A consumed Product that no step produces and no source provides. Harness-asserted. Keyed by name."
+    name: String key "the Product"
+
+# ── test reports ─────────────────────────────────────────────────────────────
+
+schema Report scope logical:
+    """One of the step's Outputs is a result document, parsed after the run. A
+    missing or unparseable document fails the step. Keyed by step."""
+    step:   String key "the step"
+    format: String mutable "junit, pytest-json or attest"
+    output: String mutable "the Output holding the document"
+
+schema CaseFailed scope logical:
+    "One failing case in a step's Report. Harness-asserted. Keyed by step and name."
+    step:    String key "the step"
+    name:    String key "the runner's name for the case"
+    message: String mutable "the failure's message"
+
+# ── requests and configuration ───────────────────────────────────────────────
+
+schema BuildRequested scope logical:
+    "A build of a Product. Harness-asserted after the graph is expanded. Keyed by root."
+    root: String key "the Product requested"
+
+schema Workdir scope logical:
+    "The directory a step's recipe runs in; pathnames stay root-relative. In the step key. Keyed by step."
+    step: String key "the step"
+    dir:  String mutable "relative to the build root; empty is the root"
+
+schema Isolated scope logical:
+    """The graph's recipes name their outputs through `{outputs}` and their tool
+    through `{tool}`, so a variant build writes under its own overlay. Keyed by
+    id."""
+    id: String key "always graph"
+
+schema Concurrent scope logical:
+    "The graph's steps may run at once: --jobs applies. Without it steps run one at a time. Keyed by id."
+    id: String key "always graph"
+
+schema Variant scope logical:
+    """The build's variant. A non-empty tag puts an Isolated graph's outputs
+    under .build/var/TAG/. In the step key. Harness-asserted. Keyed by id."""
+    id:  String key "always variant"
+    tag: String mutable "a digest of the build's -D parameters; empty with none"
+
+schema Parameter scope logical:
+    "A build parameter given with -D. Harness-asserted. Keyed by name."
+    name: String key "its name"
+    val:  String mutable "its value"
+
+schema ParamDefault scope logical:
+    "A knob and its fallback. Keyed by name."
+    name:   String key "the knob"
+    val:    String mutable "the value without -D"
+    prefix: String mutable "written before a value given with -D"
+    suffix: String mutable "written after a value given with -D"
+
+schema Cfg scope logical:
+    "A knob's value: its Parameter, wrapped, or its ParamDefault. Keyed by name."
+    name: String key "the knob"
+    val:  String mutable "its value"
+
+schema Graph scope logical:
+    """Expand the build description: the fact buildfile rules match. Asserted
+    first, before anything is requested. Keyed by id."""
+    id: String key "always graph"
+
+# ── placement ────────────────────────────────────────────────────────────────
+
+schema Placement scope logical:
+    "The target cache.key placed a step on. Harness-asserted. Keyed by step."
+    step:   String key "the step"
+    target: String mutable "the target; empty is local"
+
+schema Unplaceable scope logical:
+    "No target's [caps] cover a step's require. Harness-asserted. Keyed by step."
+    step:    String key "the step"
+    require: String mutable "the tokens it requires"
+
+schema Target scope logical:
+    "A target from build.ini's [caps]. Harness-asserted. Keyed by name."
+    name: String key "a host alias, or alias|image:tag"
+
+schema Cap scope logical:
+    "A capability token a target advertises in [caps]. Harness-asserted. Keyed by target and token."
+    target: String key "the target"
+    token:  String key "the token"
+
+schema Requires scope logical:
+    "A capability token a step's require names. Harness-asserted. Keyed by step and token."
+    step:  String key "the step"
+    token: String key "the token"
+
+schema Unmet scope logical:
+    "A token a step requires that a target does not advertise. Derived. Keyed by step, target and token."
+    step:   String key "the step"
+    target: String key "the target"
+    token:  String key "the missing token"
+
+schema Eligible scope logical:
+    "The target advertises every token the step requires. Derived. Keyed by step and target."
+    step:   String key "the step"
+    target: String key "the target"
+
+rule unmet_token:
+    "A target lacks a token the step requires."
+    Requires r
+    Target t
+    no Cap c where c.target == t.name and c.token == r.token
+->
+    emit Unmet logical step: r.step target: t.name token: r.token
+
+# ── the build's outcome ──────────────────────────────────────────────────────
+
+schema BuildOk scope logical:
+    "The requested root was built. Keyed by root."
+    root: String key "the Product requested"
+
+schema BuildFailed scope logical:
+    "The build of the requested root failed. Keyed by root."
+    root: String key "the Product requested"
+
+schema Provenance scope logical:
+    "An attestation in the record. Harness-asserted. Keyed by kind, subject and attr."
+    kind:    String key "timing, source, root or carry"
+    subject: String key "what it is about"
+    attr:    String key "the attribute"
+    val:     String mutable "its value"
+
+# ── verification ─────────────────────────────────────────────────────────────
+
+schema Verify scope logical:
+    """A demand that a Product be verified before anything consumes it. In the
+    step key of its consumers. Keyed by product."""
+    product: String key "the Product"
+    keyring: String mutable "the keyring it is verified against"
+    method:  String mutable "the verification method"
+
+schema Verified scope logical:
+    "A Product carried a valid signature. Harness-asserted from an attest Report. Keyed by product."
+    product:  String key "the Product"
+    method:   String mutable "the verification method"
+    keyring:  String mutable "the keyring"
+    identity: String mutable "who signed: a key id or certificate subject"
+
+schema Unverified scope logical:
+    """A Product was not verified. Fails the build when a Verify demanded it;
+    otherwise a note in the record. Harness-asserted. Keyed by product."""
+    product: String key "the Product"
+    reason:  String mutable "why it was not verified"
+
+# ── services ─────────────────────────────────────────────────────────────────
+
+service cache.key:
+    """Compute the step's key; asserts a KeyPart per section, the StepKey, and
+    Cached for a verified hit."""
+    kwarg step: String
+    no response
+
+service exec.run:
+    """Run the step's recipe with its Env and Captures, hash its Outputs, and
+    assert StepResult, Materialized and, on exit 0, a StepOutput per output.
+    `step_key` is written into a Stamp's receipts."""
+    kwarg step:     String
+    kwarg argv:     String
+    kwarg step_key: String
+    no response
+
+service glob.expand:
+    """Match `pattern` in the source tree; asserts a GlobMatch per file, in
+    sorted order, and GlobExpanded."""
+    kwarg pattern: String
+    no response
+
+# ── the rules, in precedence order ───────────────────────────────────────────
+# A partner engine's requests first: a hold is a Blocked, and stands before
+# `ready` asks.
+
+rule partner_step:
+    "A step a partner asks for is an external step whose stdout is its output."
+    ExternalStep x
+->
+    emit Step    logical id: x.id tool: x.tool argv: x.argv require: x.require effect: "external"
+    emit Output  logical name: x.id step: x.id pathname: x.pathname
+    emit Capture logical step: x.id stream: "stdout" output: x.id
+
+rule partner_order:
+    "A partner's order between two steps is a Follows on each upstream output."
+    ExternalOrder o
+    Output p where p.step == o.upstream
+->
+    emit Follows logical step: o.downstream product: p.name
+
+rule partner_before:
+    """A step just before an action is held while anything else the action
+    consumes is missing."""
+    ExternalBefore b
+    Consumes c where c.step == b.action and c.product != b.step
+    no ExternalBefore o where o.action == b.action and o.step == c.product
+    no ExternalLast l where l.action == b.action and l.step == c.product
+    no Product p where p.name == c.product
+->
+    emit Blocked logical step: b.step
+
+rule partner_before_follows:
+    """A step just before an action is held while anything else the action
+    follows is missing."""
+    ExternalBefore b
+    Follows f where f.step == b.action and f.product != b.step
+    no ExternalBefore o where o.action == b.action and o.step == f.product
+    no ExternalLast l where l.action == b.action and l.step == f.product
+    no Product p where p.name == f.product
+->
+    emit Blocked logical step: b.step
+
+rule partner_last:
+    """A step last before an action is held while anything else the action
+    consumes is missing, the steps just before it included."""
+    ExternalLast b
+    Consumes c where c.step == b.action and c.product != b.step
+    no ExternalLast o where o.action == b.action and o.step == c.product
+    no Product p where p.name == c.product
+->
+    emit Blocked logical step: b.step
+
+rule partner_last_follows:
+    """A step last before an action is held while anything else the action
+    follows is missing."""
+    ExternalLast b
+    Follows f where f.step == b.action and f.product != b.step
+    no ExternalLast o where o.action == b.action and o.step == f.product
+    no Product p where p.name == f.product
+->
+    emit Blocked logical step: b.step
+
+rule partner_hold:
+    "A step a partner holds is Blocked."
+    ExternalHold h
+->
+    emit Blocked logical step: h.step
+
+rule partner_fail:
+    "A partner's failure fails the build."
+    BuildRequested req
+    ExternalFail f
+->
+    emit BuildFailed logical root: req.root
+    log error "build failed: {f.why}"
+
+rule partner_output:
+    "Tell the partner its step produced its output."
+    ExternalStep x
+    StepOutput o where o.name == x.id
+->
+    publish ExternalOutput step: x.id pathname: o.pathname
+
+rule partner_failed:
+    "Tell the partner its step failed."
+    ExternalStep x
+    Failed f where f.step == x.id
+->
+    publish ExternalFailed step: x.id exit: f.exit
+
+rule partner_needed:
+    "Tell the partner its step is in the demand closure."
+    ExternalStep x
+    NeededStep n where n.step == x.id
+->
+    publish ExternalNeeded step: x.id
+
+rule partner_known:
+    "Tell the partner a step it holds is the build's."
+    ExternalHold h
+    Step s where s.id == h.step
+->
+    publish ExternalKnown step: h.step
+
+rule partner_build_step:
+    "Tell the partner each of the build's own steps."
+    Step s
+    no ExternalStep x where x.id == s.id
+->
+    publish BuildStep step: s.id tool: s.tool effect: s.effect ?? ""
+
+rule partner_ran:
+    "Tell the partner when each step ran."
+    Ran r
+->
+    publish ExternalRan step: r.step began: r.began ended: r.ended
+
+rule block_tool:
+    "A step waits for its tool."
+    Step s
+    no Product p where p.name == s.tool
+->
+    emit Blocked logical step: s.id
+
+rule block_input:
+    "A step waits for each input."
+    Consumes c
+    no Product p where p.name == c.product
+->
+    emit Blocked logical step: c.step
+
+rule block_follows:
+    "A step waits for each Product it follows."
+    Follows f
+    no Product p where p.name == f.product
+->
+    emit Blocked logical step: f.step
+
+rule block_unverified:
+    """A step waits for a positive verdict on each input a Verify demands, so a
+    verifier that produces no verdict strands it."""
+    Consumes c
+    Verify v where v.product == c.product
+    no Verified w where w.product == c.product
+->
+    emit Blocked logical step: c.step
+
+rule cfg_from_param:
+    "A knob given with -D takes that value, wrapped."
+    ParamDefault d
+    Parameter p where p.name == d.name
+->
+    emit Cfg logical name: d.name val: "{d.prefix}{p.val}{d.suffix}"
+
+rule cfg_from_default:
+    "A knob not given with -D takes its fallback."
+    ParamDefault d
+    no Parameter p where p.name == d.name
+->
+    emit Cfg logical name: d.name val: d.val
+
+rule eligible:
+    "A target that lacks no required token is eligible for the step."
+    Requires r
+    Target t
+    no Unmet u where u.step == r.step and u.target == t.name
+->
+    emit Eligible logical step: r.step target: t.name
+
+rule unplaceable_fail:
+    "A step no target can run fails the build."
+    BuildRequested req
+    Unplaceable u
+->
+    emit BuildFailed logical root: req.root
+    log error "step {u.step} requires [{u.require}] — no target's capabilities cover it"
+
+rule ready:
+    """A needed step is Ready when nothing blocks it and it is neither done nor
+    failed. A step outside the demand closure never is."""
+    Step s
+    NeededStep n where n.step == s.id
+    no Blocked b where b.step == s.id
+    no Done d where d.step == s.id
+    no Failed f where f.step == s.id
+->
+    emit Ready logical step: s.id
+
+rule produce:
+    "Each output of a successful run is a Product, cached under the step's key."
+    StepKey k
+    StepOutput so where so.step == k.step
+->
+    emit Product logical name: so.name pathname: so.pathname digest: so.digest
+    emit Cached logical name: so.name step_key: k.step_key pathname: so.pathname digest: so.digest
+
+rule succeeded:
+    "A step that exited 0 is done."
+    StepResult sr where sr.exit == 0
+->
+    emit Done logical step: sr.step
+
+rule fail:
+    "A step that exited non-zero failed."
+    StepResult sr where sr.exit != 0
+->
+    emit Failed logical step: sr.step exit: sr.exit
+    log error "build step failed: {sr.step} (exit {sr.exit})"
+
+rule complete:
+    "The build is ok when the requested root is a Product."
+    BuildRequested req
+    Product p where p.name == req.root
+->
+    emit BuildOk logical root: req.root
+    log info "build complete: {req.root}"
+
+rule abort:
+    "A failed step fails the build."
+    BuildRequested req
+    Failed f
+->
+    emit BuildFailed logical root: req.root
+    log error "build failed at step {f.step}"
+
+rule unsat_fail:
+    "An unsatisfiable input fails the build."
+    BuildRequested req
+    Unsatisfiable u
+->
+    emit BuildFailed logical root: req.root
+    log error "unsatisfiable input: no source or step produces {u.name}"
+
+rule verify_failed:
+    """A negative verdict on a Product a Verify demanded fails the build. An
+    Unverified nothing demanded leaves it green."""
+    BuildRequested req
+    Verify v
+    Unverified u where u.product == v.product
+->
+    emit BuildFailed logical root: req.root
+    log error "verification demanded for {v.product} ({v.method} against keyring {v.keyring}) came back negative: {u.reason}"
+
+# ── stall diagnosis ──────────────────────────────────────────────────────────
+
+schema Quiescent scope logical:
+    "A drain round issued no call and nothing is in flight. Harness-asserted. Keyed by id."
+    id: String key "always quiescent"
+
+schema Stalled scope logical:
+    "A needed step still Blocked at quiescence, which nothing will unblock. Keyed by step."
+    step: String key "the step"
+
+rule stalled:
+    "At quiescence, a needed step still blocked and not done is stalled."
+    Quiescent
+    Blocked b
+    NeededStep n where n.step == b.step
+    no Done d where d.step == b.step
+->
+    emit Stalled logical step: b.step
+
+rule stalled_on_input:
+    "A step stalled on an input nothing produces fails the build."
+    BuildRequested req
+    Stalled s
+    Consumes c where c.step == s.step
+    no Product p where p.name == c.product
+->
+    emit BuildFailed logical root: req.root
+    log error "step {s.step} is stuck: input {c.product} is not produced by any step and is not a source"
+
+rule stalled_on_follows:
+    "A step stalled on a Product it follows that nothing produces fails the build."
+    BuildRequested req
+    Stalled s
+    Follows f where f.step == s.step
+    no Product p where p.name == f.product
+->
+    emit BuildFailed logical root: req.root
+    log error "step {s.step} is stuck: it runs after {f.product}, which was never produced"
+
+rule stalled_on_verification:
+    "A step stalled on a demanded verification that gave no verdict fails the build."
+    BuildRequested req
+    Stalled s
+    Consumes c where c.step == s.step
+    Verify v where v.product == c.product
+    no Verified w where w.product == c.product
+->
+    emit BuildFailed logical root: req.root
+    log error "step {s.step} is stuck: input {c.product} demands {v.method} verification against keyring {v.keyring}, and no verdict was ever produced — neither Verified nor Unverified. A verifier that returns nothing is not a verification."
+
+rule case_failed:
+    "Each failing case is logged."
+    CaseFailed c
+->
+    log error "FAILED {c.name}  ({c.step}) — {c.message}"
+
+# ── dispatch, last ───────────────────────────────────────────────────────────
+
+rule expand_glob:
+    "Each Glob is expanded once, during graph expansion."
+    Glob g
+    no GlobExpanded ge where ge.pattern == g.pattern
+->
+    call glob.expand pattern: g.pattern nocooldown
+
+rule compute_key:
+    "A Ready step's key is computed once."
+    Ready r
+    no StepKey k where k.step == r.step
+->
+    call cache.key step: r.step nocooldown
+
+rule reuse:
+    "A step whose key is cached is done: its outputs are the cached Products."
+    StepKey k
+    Cached c where c.step_key == k.step_key
+->
+    emit Product logical name: c.name pathname: c.pathname digest: c.digest
+    emit Done logical step: k.step
+
+rule run:
+    "A step whose key is not cached is run, once."
+    StepKey k
+    no Cached c where c.step_key == k.step_key
+    no Dispatched d where d.step == k.step
+    Step s where s.id == k.step
+->
+    call exec.run step: s.id argv: s.argv step_key: k.step_key nocooldown
