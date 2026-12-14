@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+#
 # The build-unit Reference renders with jupyter-book 1.x, as DS's books do.
 # Installed into the CI image (ci/Dockerfile); the render is docs.build.
 jupyter-book>=1.0,<2
