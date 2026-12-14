@@ -26,6 +26,21 @@ BUILD_DIR = Path(__file__).resolve().parent.parent          # the repository roo
 # installed build_unit as against this checkout.
 from build_unit.cli import DIALECT_FILE as DIALECT     # noqa: E402
 from build_unit.cli import RULES_DIR                   # noqa: E402
+from build_unit.cache import STORE_ENV                 # noqa: E402
+from build_unit.effects import STEP_TIMEOUT_ENV        # noqa: E402
+from build_unit.placement import INI_ENV               # noqa: E402
+from build_unit.remote import RUN_ID_ENV               # noqa: E402
+
+# What a build reads from its environment. The suite runs as a step of a
+# build (release.build's `suite`), whose own `--run-id` is in that
+# environment, so each test starts with none of them and sets what it means.
+BUILD_ENV = (RUN_ID_ENV, INI_ENV, STEP_TIMEOUT_ENV, STORE_ENV)
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_build_env(monkeypatch):
+    for name in BUILD_ENV:
+        monkeypatch.delenv(name, raising=False)
 
 SCHED = RULES_DIR / "scheduler.ds"
 
