@@ -1,0 +1,92 @@
+# SPDX-FileCopyrightText: 2026 Dan Finster and the Desert Sage Contributors
+# SPDX-License-Identifier: BSD-4-Clause OR AGPL-3.0-or-later
+# release.build — a build-unit release's asset set, built by build-unit:
+#
+#   python3 -m build_unit release.build -D version=X.Y.Z -D commit=<sha> \
+#       -D source_date_epoch=<seconds>
+#
+# `dsdev release build --project build-unit` runs it in the image the release
+# commit's ci/Dockerfile builds, with the version-bump commit's time as
+# source_date_epoch. Every root is built: the suite; the wheel and the
+# build-unit Reference, each built twice and the copies compared; and
+# SHA256SUMS and manifest.json over the two assets in out/.
+
+param version = 0.0.0
+param commit = 0000000000000000000000000000000000000000
+param source_date_epoch = 0
+
+extend every step when source_date_epoch
+  env SOURCE_DATE_EPOCH={source_date_epoch}
+
+fileset package
+  pyproject.toml README.md LICENSE
+  build_unit/**/*.py build_unit/rules/* build_unit/dialect/*
+
+fileset book
+  docs/reference/**/*.md docs/reference/*.yml docs/reference/requirements.txt
+  docs/reference/_generated/flags.md docs/reference/_generated/sugar-codes.md
+  docs/reference/_generated/schemas.md docs/reference/_generated/rules.md
+  docs/reference/_generated/services.md docs/reference/_generated/dialect.md
+
+# ── the suite ───────────────────────────────────────────────────────────────
+step suite
+  run     python3 scripts/run_tests.py
+  makes   build_tests.junit.xml
+  report  junit build_tests.junit.xml
+  reads   @package scripts/*.py tests/**/*.py tests/globdemo/*
+
+# ── the wheel, twice ────────────────────────────────────────────────────────
+step wheel
+  run     python3 -m pip wheel -q --no-deps -w out .
+  makes   wheel = out/build_unit-{version}-py3-none-any.whl
+  reads   @package
+
+step wheel-again
+  run     python3 -m pip wheel -q --no-deps -w .release/again .
+  makes   wheel-again = .release/again/build_unit-{version}-py3-none-any.whl
+  reads   @package
+
+# ── the Reference, rendered and packed twice ────────────────────────────────
+step catalogues
+  run     python3 scripts/catalogues.py
+  makes   docs/reference/_generated/flags.md docs/reference/_generated/sugar-codes.md
+          docs/reference/_generated/schemas.md docs/reference/_generated/rules.md
+          docs/reference/_generated/services.md docs/reference/_generated/dialect.md
+  reads   scripts/catalogues.py build_unit/cli.py build_unit/expand.py
+          build_unit/rules/scheduler.ds build_unit/rules/partner.ds
+          build_unit/dialect/build_unit.yaml
+
+step render
+  run     jupyter-book build --all -W --keep-going --path-output .release/render docs/reference
+  makes   render = .release/render/_build/html/index.html
+  reads   @book
+
+step render-again
+  run     jupyter-book build --all -W --keep-going --path-output .release/render-again docs/reference
+  makes   render-again = .release/render-again/_build/html/index.html
+  reads   @book
+
+step docs
+  run     python3 scripts/docs_pack.py .release/render/_build/html out {version}
+  makes   docs = out/build-unit-docs-{version}.tar.gz
+  reads   render scripts/docs_pack.py
+
+step docs-again
+  run     python3 scripts/docs_pack.py .release/render-again/_build/html .release/again {version}
+  makes   docs-again = .release/again/build-unit-docs-{version}.tar.gz
+  reads   render-again scripts/docs_pack.py
+
+# ── each asset is its second build's bytes ──────────────────────────────────
+step reproduced
+  run     sh -c "cmp out/build_unit-{version}-py3-none-any.whl .release/again/build_unit-{version}-py3-none-any.whl && cmp out/build-unit-docs-{version}.tar.gz .release/again/build-unit-docs-{version}.tar.gz"
+  stamp
+  makes   .release/reproduced.stamp
+  reads   wheel wheel-again docs docs-again
+
+# ── the manifest over the two assets ────────────────────────────────────────
+# build.manifest lists every Product it reads, so it reads the assets alone.
+step manifest
+  tool    build.manifest
+  run     out/SHA256SUMS out/manifest.json {version} {commit}
+  makes   out/SHA256SUMS out/manifest.json
+  reads   wheel docs

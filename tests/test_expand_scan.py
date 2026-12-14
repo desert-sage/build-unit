@@ -42,19 +42,33 @@ def test_a_file_without_sugar_is_returned_byte_for_byte(src):
     assert not exp.generated
 
 
+# The repository's buildfiles written in step sugar; every other one is DS.
+SUGARED = {"release.build"}
+
+
 def _tracked_buildfiles():
     return sorted(p for p in REPO.rglob("*.build")
                   if p.is_file()
                   and not any(part.startswith(".") for part in p.relative_to(REPO).parts))
 
 
-@pytest.mark.parametrize("path", _tracked_buildfiles(), ids=lambda p: str(p.relative_to(REPO)))
+@pytest.mark.parametrize("path", [p for p in _tracked_buildfiles()
+                                  if str(p.relative_to(REPO)) not in SUGARED],
+                         ids=lambda p: str(p.relative_to(REPO)))
 def test_every_buildfile_in_the_repository_is_unchanged(path):
     """A buildfile with no sugar in the repository is passed through
     unchanged: no line of it is read as sugar."""
     src = path.read_text()
     exp = expand(src, label=path.name)
     assert not exp.has_sugar and exp.text == src
+
+
+@pytest.mark.parametrize("rel", sorted(SUGARED))
+def test_each_sugared_buildfile_is_read_as_sugar(rel):
+    """A buildfile SUGARED names exists and is read as sugar, so the list
+    names only what it should."""
+    exp = expand((REPO / rel).read_text(), label=rel)
+    assert exp.has_sugar
 
 
 def test_a_head_word_inside_a_triple_quoted_string_is_ds():

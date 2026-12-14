@@ -10,3 +10,7 @@ ci/.substrate/
 # The reference book's render, and the catalogue tables it includes (docs.build).
 docs/reference/_build/
 docs/reference/_generated/
+# A release build's assets, and its second copies and renders (release.build).
+out/
+.release/
+build_tests.junit.xml
